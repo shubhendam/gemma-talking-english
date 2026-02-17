@@ -2,8 +2,8 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
     id("com.google.dagger.hilt.android")
-    id("kotlin-kapt")
 }
 
 android {
@@ -50,19 +50,29 @@ android {
             version = "3.22.1"
         }
     }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {
-
+    // Core Android
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
+
+    // Compose
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.material.icon.extended)
+
+    // Testing
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -71,31 +81,22 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 
+    // Hilt Dependency Injection - USE KSP INSTEAD OF KAPT
     implementation(libs.hilt.android)
-    kapt(libs.hilt.compiler)
+    ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
 
-    implementation(libs.retrofit)
-    implementation(libs.converter.gson)
-    implementation(libs.gson)
-
+    // TensorFlow Lite (for Whisper STT)
     implementation(libs.tensorflow.lite)
     implementation(libs.tensorflow.lite.support)
-    // implementation("com.google.ai.edge.litert:litert-support:1.4.0")
-    // implementation("com.google.ai.edge.litert:litert-gpu:1.4.0")
-    // implementation("com.google.ai.edge.litert:litert-gpu-api:1.4.0")
-    implementation(libs.mediapipe.tasks.genai)
-    implementation(libs.mediapipe.tasks.text)
-    implementation(libs.ai.edge.localagents.fc)
-    implementation(libs.mlkit.language.id)
 
+    // LiteRT-LM for FunctionGemma model
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.9.0-alpha02")
+
+    // Accompanist Permissions
     implementation(libs.accompanist.permissions)
 
-    implementation(platform(libs.coil.bom))
-    implementation(libs.coil)
-    implementation(libs.coil.okhttp)
-    implementation(libs.coil.compose)
-
+    // CameraX
     implementation(libs.camerax.core)
     implementation(libs.camerax.camera2)
     implementation(libs.camerax.lifecycle)

@@ -8,11 +8,12 @@ composeBom = "2025.05.01"
 coreKtx = "1.16.0"
 espressoCore = "3.6.1"
 gson = "2.12.1"
-hilt = "2.52"
 hilt-navigation-compose = "1.2.0"
 junit = "4.13.2"
 junitVersion = "1.2.1"
 kotlin = "2.1.0"
+ksp = "2.1.0-1.0.29"
+hilt = "2.53.1"
 lifecycleRuntimeKtx = "2.9.0"
 localagentsFc = "0.1.0"
 materialIconExtended = "1.7.8"
@@ -22,6 +23,8 @@ retrofit = "2.11.0"
 tasksGenai = "0.10.25"
 tensorflowLite = "2.9.0"
 tensorflowLiteSupport = "0.4.3"
+litertlm = "0.1.0-alpha01"
+hiltAndroid = "2.52"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -60,10 +63,14 @@ camerax-core = { group = "androidx.camera", name = "camera-core", version.ref = 
 camerax-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "cameraX"}
 camerax-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "cameraX"}
 camerax-view = { group = "androidx.camera", name = "camera-view", version.ref = "cameraX"}
+litertlm = { group = "com.google.ai.edge.litertlm", name = "litertlm", version.ref = "litertlm" }
+
+
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 hilt = { id = "dagger.hilt.android.plugin", version.ref = "hilt" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 

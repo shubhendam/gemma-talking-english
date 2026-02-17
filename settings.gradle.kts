@@ -19,6 +19,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Jetson App"
+rootProject.name = "Function-gemma"
 include(":app")
  
