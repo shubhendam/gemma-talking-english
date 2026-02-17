@@ -2,6 +2,7 @@
  * JetsonViewModel.kt
  * Main ViewModel for the on-device conversational AI assistant
  * Uses Whisper for STT, Gemma 3n E2B for conversation, and Android TTS for speaking
+ * Features: batch TTS (speaks while streaming), per-message inference stats
  */
 package com.example.jetsonapp
 
@@ -28,6 +29,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 private const val TAG = "JetsonViewModel"
@@ -47,6 +49,8 @@ class JetsonViewModel @Inject constructor(
     // Text-to-Speech
     private lateinit var textToSpeech: TextToSpeech
     private var ttsInitialized = false
+    // Track how many TTS utterances are still pending/playing
+    private val pendingUtterances = AtomicInteger(0)
 
     // ==================== State Flows for UI ====================
 
@@ -86,15 +90,11 @@ class JetsonViewModel @Inject constructor(
         initializeGemmaModel()
     }
 
-    /**
-     * Initialize the Gemma 3n E2B model from device storage
-     */
     private fun initializeGemmaModel() {
         _isWorking.value = true
         _statusText.value = "Loading Gemma 3n model..."
 
         viewModelScope.launch(Dispatchers.IO) {
-            // Model is on device storage, pass path directly
             GemmaModelHelper.initialize(
                 context = context,
                 modelPath = GEMMA_MODEL_PATH,
@@ -151,10 +151,6 @@ class JetsonViewModel @Inject constructor(
 
     // ==================== Core Pipeline ====================
 
-    /**
-     * Process recorded audio: Whisper STT -> Gemma inference -> TTS
-     * Deletes the recording file immediately after transcription.
-     */
     private fun processRecording() {
         if (!_modelInitialized.value) {
             _statusText.value = "Model not ready yet. Please wait..."
@@ -170,7 +166,7 @@ class JetsonViewModel @Inject constructor(
                 val transcribedText = whisperEngine.transcribeFile(outputFileWav.absolutePath).trim()
                 Log.d(TAG, "Transcribed: $transcribedText")
 
-                // Delete the recording file immediately after transcription
+                // Delete recording immediately
                 deleteRecordingFile()
 
                 if (transcribedText.isEmpty()) {
@@ -189,7 +185,7 @@ class JetsonViewModel @Inject constructor(
                     image = currentImage
                 )
 
-                // Create the model placeholder with a stable id we can reference
+                // Create model placeholder with stable id
                 val modelMessageId = java.util.UUID.randomUUID().toString()
                 val streamingPlaceholder = ChatMessage(
                     id = modelMessageId,
@@ -204,33 +200,81 @@ class JetsonViewModel @Inject constructor(
                     _pendingImage.value = null
                 }
 
-                // Step 3: Run inference
+                // Step 3: Run inference with batch TTS and stats tracking
                 val responseBuilder = StringBuilder()
+                val inferenceStartTime = System.currentTimeMillis()
+                var firstTokenTime: Long? = null
+                var tokenCount = 0
+
+                // Batch TTS state: accumulate text and speak at sentence boundaries
+                val ttsBatchBuffer = StringBuilder()
+                var ttsUtteranceCounter = 0
 
                 val resultListener: (String, Boolean) -> Unit = { partialResult, done ->
                     if (!done && partialResult.isNotEmpty()) {
+                        // Track first token time
+                        if (firstTokenTime == null) {
+                            firstTokenTime = System.currentTimeMillis()
+                        }
+                        tokenCount++
+
                         responseBuilder.append(partialResult)
-                        // Update model message by its stable id
+                        ttsBatchBuffer.append(partialResult)
+
+                        // Update model message in UI
+                        val currentTtft = firstTokenTime?.let { it - inferenceStartTime }
                         _chatMessages.update { messages ->
                             messages.map { msg ->
                                 if (msg.id == modelMessageId) {
                                     msg.copy(
                                         text = responseBuilder.toString(),
-                                        isStreaming = true
+                                        isStreaming = true,
+                                        timeToFirstTokenMs = currentTtft,
+                                        tokenCount = tokenCount
                                     )
                                 } else msg
+                            }
+                        }
+
+                        // Batch TTS: speak when we hit a sentence boundary or ~10+ words
+                        val batchText = ttsBatchBuffer.toString()
+                        val wordCount = batchText.trim().split("\\s+".toRegex()).size
+                        val hasSentenceEnd = batchText.contains('.') ||
+                                batchText.contains('?') ||
+                                batchText.contains('!') ||
+                                batchText.contains('\n')
+
+                        if (hasSentenceEnd || wordCount >= 10) {
+                            val textToSpeak = batchText.trim()
+                            if (textToSpeak.isNotEmpty()) {
+                                speakBatch(textToSpeak, "batch_${ttsUtteranceCounter++}")
+                                ttsBatchBuffer.clear()
                             }
                         }
                     }
 
                     if (done) {
+                        val totalTime = System.currentTimeMillis() - inferenceStartTime
+                        val ttft = firstTokenTime?.let { it - inferenceStartTime }
                         val finalResponse = responseBuilder.toString().trim()
+
+                        // Speak any remaining text in the buffer
+                        val remainingText = ttsBatchBuffer.toString().trim()
+                        if (remainingText.isNotEmpty()) {
+                            speakBatch(remainingText, "batch_final_${ttsUtteranceCounter}")
+                            ttsBatchBuffer.clear()
+                        }
+
+                        // Finalize the message with stats
                         _chatMessages.update { messages ->
                             messages.map { msg ->
                                 if (msg.id == modelMessageId) {
                                     msg.copy(
                                         text = finalResponse.ifEmpty { "(no response)" },
-                                        isStreaming = false
+                                        isStreaming = false,
+                                        timeToFirstTokenMs = ttft,
+                                        totalTimeMs = totalTime,
+                                        tokenCount = tokenCount
                                     )
                                 } else msg
                             }
@@ -239,10 +283,6 @@ class JetsonViewModel @Inject constructor(
                         viewModelScope.launch(Dispatchers.Main) {
                             _statusText.value = "Ready! Hold the mic and speak."
                             _isWorking.value = false
-
-                            if (finalResponse.isNotEmpty()) {
-                                speakOut(finalResponse)
-                            }
                         }
                     }
                 }
@@ -293,16 +333,22 @@ class JetsonViewModel @Inject constructor(
 
     // ==================== TTS ====================
 
-    private fun speakOut(text: String) {
+    /**
+     * Speak a batch of text as part of streaming output.
+     * Uses QUEUE_ADD so batches play sequentially.
+     */
+    private fun speakBatch(text: String, utteranceId: String) {
         if (!ttsInitialized) return
+        pendingUtterances.incrementAndGet()
         _isSpeaking.value = true
-        textToSpeech.speak(text, TextToSpeech.QUEUE_ADD, null, "gemma_response")
+        textToSpeech.speak(text, TextToSpeech.QUEUE_ADD, null, utteranceId)
     }
 
     fun stopSpeaking() {
         if (ttsInitialized) {
             textToSpeech.stop()
         }
+        pendingUtterances.set(0)
         _isSpeaking.value = false
     }
 
@@ -329,9 +375,6 @@ class JetsonViewModel @Inject constructor(
 
     // ==================== Utility Methods ====================
 
-    /**
-     * Delete the recording WAV file to keep storage clean
-     */
     private fun deleteRecordingFile() {
         try {
             if (outputFileWav.exists()) {
@@ -378,16 +421,29 @@ class JetsonViewModel @Inject constructor(
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    _isSpeaking.value = false
+                    // Only set isSpeaking=false when ALL pending batches are done
+                    val remaining = pendingUtterances.decrementAndGet()
+                    if (remaining <= 0) {
+                        pendingUtterances.set(0)
+                        _isSpeaking.value = false
+                    }
                 }
 
                 override fun onError(utteranceId: String?) {
-                    _isSpeaking.value = false
+                    val remaining = pendingUtterances.decrementAndGet()
+                    if (remaining <= 0) {
+                        pendingUtterances.set(0)
+                        _isSpeaking.value = false
+                    }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    _isSpeaking.value = false
+                    val remaining = pendingUtterances.decrementAndGet()
+                    if (remaining <= 0) {
+                        pendingUtterances.set(0)
+                        _isSpeaking.value = false
+                    }
                 }
             })
 
@@ -414,7 +470,6 @@ class JetsonViewModel @Inject constructor(
     companion object {
         private const val WHISPER_MODEL_PATH = "whisper_tiny_en_14.tflite"
         private const val VOCAB_PATH = "filters_vocab_en.bin"
-        // Model loaded from device storage (pushed via adb)
         private const val GEMMA_MODEL_PATH = "/data/local/tmp/llm/gemma-3n-E2B-it-int4.litertlm"
         private const val RECORDING_FILE_WAV = "recording.wav"
     }

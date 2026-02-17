@@ -1,7 +1,7 @@
 /*
  * MainScreen.kt
  * Main UI composable for the on-device conversational AI
- * Chat-style UI with voice input, image capture, and streaming responses
+ * Chat-style UI with voice input, image capture, streaming responses, and inference stats
  */
 package com.example.jetsonapp.composables
 
@@ -30,7 +30,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -116,7 +115,6 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Collect state from ViewModel
     val isWorking by jetsonViewModel.isWorking.collectAsStateWithLifecycle()
     val microphoneIsRecording by jetsonViewModel.microphoneIsRecording.collectAsStateWithLifecycle()
     val isSpeaking by jetsonViewModel.isSpeaking.collectAsStateWithLifecycle()
@@ -126,21 +124,18 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
     val cameraFunctionTriggered by jetsonViewModel.cameraFunctionTriggered.collectAsStateWithLifecycle()
     val pendingImage by jetsonViewModel.pendingImage.collectAsStateWithLifecycle()
 
-    // Camera bottom sheet state
     var showCameraBottomSheet by remember { mutableStateOf(false) }
     val cameraSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    // Lazy list state for auto-scrolling
     val listState = rememberLazyListState()
 
-    // Auto-scroll to bottom when new messages arrive or text updates
+    // Auto-scroll to bottom
     LaunchedEffect(chatMessages.size, chatMessages.lastOrNull()?.text) {
         if (chatMessages.isNotEmpty()) {
             listState.animateScrollToItem(chatMessages.size - 1)
         }
     }
 
-    // Camera permission launcher
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { permissionGranted ->
@@ -151,7 +146,6 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
         }
     }
 
-    // Handle camera trigger
     LaunchedEffect(cameraFunctionTriggered) {
         if (cameraFunctionTriggered) {
             when (PackageManager.PERMISSION_GRANTED) {
@@ -165,13 +159,11 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
         }
     }
 
-    // Check for front camera
     var hasFrontCamera by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         checkFrontCamera(context = context, callback = { hasFrontCamera = it })
     }
 
-    // Audio permission handling
     val audioPermission = rememberPermissionState(Manifest.permission.RECORD_AUDIO)
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -186,7 +178,6 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
         }
     }
 
-    // Determine if mic should be disabled
     val micDisabled = isWorking || isSpeaking || !modelInitialized
 
     // Main UI
@@ -212,7 +203,6 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
                 fontWeight = FontWeight.Bold
             )
 
-            // Clear conversation button
             IconButton(
                 onClick = { jetsonViewModel.clearConversation() },
                 modifier = Modifier.size(36.dp)
@@ -437,17 +427,18 @@ fun MainScreen(jetsonViewModel: JetsonViewModel = hiltViewModel()) {
 }
 
 /**
- * Chat bubble composable for user and model messages
+ * Chat bubble with inference stats shown below model messages
  */
 @Composable
 fun ChatBubble(message: ChatMessage) {
     val isUser = message.role == ChatMessage.Role.USER
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
+        // The bubble itself
         Column(
             modifier = Modifier
                 .widthIn(max = screenWidth * 0.8f)
@@ -464,7 +455,7 @@ fun ChatBubble(message: ChatMessage) {
                 )
                 .padding(12.dp)
         ) {
-            // Show attached image if any
+            // Attached image
             if (message.image != null) {
                 Image(
                     bitmap = message.image.asImageBitmap(),
@@ -498,6 +489,56 @@ fun ChatBubble(message: ChatMessage) {
                     fontStyle = FontStyle.Italic
                 )
             }
+        }
+
+        // Inference stats below model messages (only when done streaming)
+        if (!isUser && !message.isStreaming && message.timeToFirstTokenMs != null) {
+            Row(
+                modifier = Modifier
+                    .padding(start = 8.dp, top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Time to first token
+                Text(
+                    text = "TTFT: ${message.timeToFirstTokenMs}ms",
+                    color = Color.Gray,
+                    fontSize = 10.sp
+                )
+
+                // Total time
+                if (message.totalTimeMs != null) {
+                    Text(
+                        text = "Total: ${formatTime(message.totalTimeMs)}",
+                        color = Color.Gray,
+                        fontSize = 10.sp
+                    )
+                }
+
+                // Token count and speed
+                if (message.tokenCount != null && message.totalTimeMs != null && message.totalTimeMs > 0) {
+                    val tokensPerSec = message.tokenCount * 1000.0 / message.totalTimeMs
+                    Text(
+                        text = "${message.tokenCount} tokens (${String.format("%.1f", tokensPerSec)} t/s)",
+                        color = Color.Gray,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Format milliseconds into a readable string
+ */
+private fun formatTime(ms: Long): String {
+    return when {
+        ms < 1000 -> "${ms}ms"
+        ms < 60000 -> String.format("%.1fs", ms / 1000.0)
+        else -> {
+            val minutes = ms / 60000
+            val seconds = (ms % 60000) / 1000.0
+            String.format("%dm %.0fs", minutes, seconds)
         }
     }
 }
@@ -576,7 +617,6 @@ fun CameraBottomSheet(
         onDismissRequest = onDismiss
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Camera preview
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -587,7 +627,6 @@ fun CameraBottomSheet(
                 },
             )
 
-            // Close button
             IconButton(
                 onClick = {
                     scope.launch {
@@ -609,7 +648,6 @@ fun CameraBottomSheet(
                 )
             }
 
-            // Capture button
             IconButton(
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -652,7 +690,6 @@ fun CameraBottomSheet(
                 )
             }
 
-            // Flip camera button
             if (hasFrontCamera) {
                 IconButton(
                     colors = IconButtonDefaults.iconButtonColors(

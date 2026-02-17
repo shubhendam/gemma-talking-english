@@ -46,8 +46,8 @@ object GemmaModelHelper {
     private val _isInitializing = MutableStateFlow(false)
     val isInitializing = _isInitializing.asStateFlow()
 
-    private const val DEFAULT_MAX_TOKENS = 4096
-    private const val DEFAULT_TEMPERATURE = 0.7
+    private const val DEFAULT_MAX_TOKENS = 512
+    private const val DEFAULT_TEMPERATURE = 0.3
     private const val DEFAULT_TOP_K = 40
     private const val DEFAULT_TOP_P = 0.95
 

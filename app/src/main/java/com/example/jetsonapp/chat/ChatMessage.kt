@@ -16,7 +16,11 @@ data class ChatMessage(
     val text: String,
     val image: Bitmap? = null,
     val timestamp: Long = System.currentTimeMillis(),
-    val isStreaming: Boolean = false
+    val isStreaming: Boolean = false,
+    // Inference stats (only for MODEL messages)
+    val timeToFirstTokenMs: Long? = null,
+    val totalTimeMs: Long? = null,
+    val tokenCount: Int? = null
 ) {
     enum class Role {
         USER,
